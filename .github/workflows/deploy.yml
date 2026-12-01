@@ -88,6 +88,10 @@ jobs:
             mkdir -p /home/ubuntu/logs && sudo chmod 777 /home/ubuntu/logs
 
             # 4. 백엔드 배포
+            if [ -z "${GROQ_API_KEY:-}" ]; then
+              echo "Groq key was not forwarded to the deployment host"
+              exit 1
+            fi
             sudo docker login -u ${{ secrets.DOCKER_USERNAME }} -p ${{ secrets.DOCKER_PASSWORD }}
             sudo docker pull audwns03/handoff
             sudo docker stop handoff || true
