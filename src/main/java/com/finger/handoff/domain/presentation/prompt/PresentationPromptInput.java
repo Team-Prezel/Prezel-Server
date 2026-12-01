@@ -13,14 +13,7 @@ import java.util.Objects;
 public record PresentationPromptInput(
         String preparedScript, Integer durationSeconds, Integer spm, String speedEval,
         Double accuracyScore, Long stutterTagCount, Long insertionTagCount,
-        String type, String purpose, String style, String audience, SpeechTiming speechTiming) {
-
-    public PresentationPromptInput(String preparedScript, Integer durationSeconds, Integer spm, String speedEval,
-                                   Double accuracyScore, Long stutterTagCount, Long insertionTagCount,
-                                   String type, String purpose, String style, String audience) {
-        this(preparedScript, durationSeconds, spm, speedEval, accuracyScore, stutterTagCount, insertionTagCount,
-                type, purpose, style, audience, null);
-    }
+        String type, String purpose, String style, String audience) {
 
     public static PresentationPromptInput from(AzureSpeechService.AzureAnalysisDto result,
                                                String script, Presentation presentation) {
@@ -35,14 +28,12 @@ public record PresentationPromptInput(
                 .anyMatch(sentence -> sentence.getWordDetails() != null);
         Long stutter = null;
         Long insertion = null;
-        SpeechTiming timing = result.getSpeechTiming();
         if (hasWordData) {
             var words = sentences.stream().filter(Objects::nonNull)
                     .filter(sentence -> sentence.getWordDetails() != null)
                     .flatMap(sentence -> sentence.getWordDetails().stream()).filter(Objects::nonNull).toList();
             stutter = words.stream().filter(word -> "Stutter".equals(word.getStatus())).count();
             insertion = words.stream().filter(word -> "Insertion".equals(word.getStatus())).count();
-            if (timing == null) timing = SpeechTiming.fromWords(words);
         }
 
         return new PresentationPromptInput(script == null || script.isBlank() ? null : script,
@@ -50,7 +41,7 @@ public record PresentationPromptInput(
                 presentation == null || presentation.getType() == null ? null : presentation.getType().name(),
                 presentation == null || presentation.getPurpose() == null ? null : presentation.getPurpose().name(),
                 presentation == null || presentation.getStyle() == null ? null : presentation.getStyle().name(),
-                presentation == null || presentation.getAudience() == null ? null : presentation.getAudience().name(), timing);
+                presentation == null || presentation.getAudience() == null ? null : presentation.getAudience().name());
     }
 
     public boolean hasScript() {
@@ -66,7 +57,6 @@ public record PresentationPromptInput(
         data.put("accuracyScore", accuracyScore);
         data.put("stutterTagCount", stutterTagCount);
         data.put("insertionTagCount", insertionTagCount);
-        if (speechTiming != null) data.put("speechTiming", speechTiming);
         Map<String, Object> conditions = new LinkedHashMap<>();
         conditions.put("type", type);
         conditions.put("purpose", purpose);

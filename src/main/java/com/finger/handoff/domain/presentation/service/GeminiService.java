@@ -1,6 +1,5 @@
 package com.finger.handoff.domain.presentation.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finger.handoff.domain.presentation.entity.Presentation;
@@ -19,7 +18,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -38,10 +36,10 @@ import java.util.Map;
 @EnableRetry
 public class GeminiService {
 
-    @Value("${gemini.api.key:}")
+    @Value("${gemini.api.key}")
     private String geminiApiKey;
 
-    @Value("${gemini.api.url:}")
+    @Value("${gemini.api.url}")
     private String geminiApiUrl;
 
     @Value("${gemini.correction-review.enabled:true}")
@@ -56,7 +54,6 @@ public class GeminiService {
     @Value("${gemini.feedback-review.enabled:true}")
     private boolean feedbackReviewEnabled = true;
 
-    private final GroqClient groqClient;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
     private final PresentationPromptBuilder promptBuilder;
@@ -65,13 +62,7 @@ public class GeminiService {
     private final FeedbackReviewPromptBuilder feedbackReviewPromptBuilder;
 
     public GeminiService(ObjectMapper objectMapper) {
-        this(objectMapper, null);
-    }
-
-    @Autowired
-    GeminiService(ObjectMapper objectMapper, GroqClient groqClient) {
         this.objectMapper = objectMapper;
-        this.groqClient = groqClient;
         this.promptBuilder = new PresentationPromptBuilder(objectMapper);
         this.correctionReviewPromptBuilder = new CorrectionReviewPromptBuilder(objectMapper);
         this.promptPolicy = new PresentationPromptPolicy(objectMapper);
@@ -131,15 +122,20 @@ public class GeminiService {
 
         Map<String, Object> requestBody = GeminiRequestFactory.create(prompt,
                 originalScript != null && !originalScript.isBlank(), PresentationPromptBuilder.Task.ALL);
-        boolean useGroq = usesGroq();
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
         try {
-            String content = requestText(requestBody, useGroq);
-            String provider = useGroq ? "Groq GPT-OSS" : "Gemini";
-            log.info("{} All-in-One 응답 수신 완료 (응답 길이: {}자)", provider, content.length());
-            if (!useGroq) {
-                log.debug("Gemini All-in-One 응답 원문: {}", content);
-            }
+            String url = geminiApiUrl + "?key=" + geminiApiKey;
+            String responseStr = restTemplate.postForObject(url, entity, String.class);
+
+            JsonNode rootNode = objectMapper.readTree(responseStr);
+            String content = extractResponseText(rootNode);
+
+            log.info("Gemini All-in-One 응답 수신 완료 (응답 길이: {}자)", content != null ? content.length() : 0);
+            log.debug("Gemini All-in-One 응답 원문: {}", content);
 
             int jsonStartIndex = content.indexOf("{");
             int jsonEndIndex = content.lastIndexOf("}");
@@ -164,7 +160,7 @@ public class GeminiService {
                 JsonNode reviewed = executeJsonRequest(reviewFeedback
                         ? feedbackReviewPromptBuilder.build(PresentationPromptInput.from(azureResult, originalScript, presentation),
                                 proposedCorrections, aiData, customInstruction)
-                        : correctionReviewPromptBuilder.build(originalScript, proposedCorrections, mode), useGroq);
+                        : correctionReviewPromptBuilder.build(originalScript, proposedCorrections, mode));
                 proposedCorrections = correctionReviewPromptBuilder.resolve(proposedCorrections, reviewed, mode);
                 if (reviewFeedback) {
                     feedbackReviewPromptBuilder.validate(reviewed);
@@ -193,19 +189,6 @@ public class GeminiService {
                     }
                 }
             }
-            if (useGroq && originalScript != null && !originalScript.isBlank()
-                    && (customInstruction == null || customInstruction.isBlank())) {
-                var input = PresentationPromptInput.from(azureResult, originalScript, presentation);
-                String speechPrompt = promptBuilder.build(input, promptPolicy.instructions(input, null),
-                        PresentationPromptBuilder.Task.SUMMARY);
-                JsonNode speechFeedback = executeJsonRequest(GeminiRequestFactory.create(speechPrompt,
-                        input.hasScript(), PresentationPromptBuilder.Task.SUMMARY), true);
-                if (!speechFeedback.path("summaryFeedback").isTextual()
-                        || speechFeedback.path("summaryFeedback").asText().isBlank()) {
-                    throw new IllegalStateException("Groq 발화 요약이 비어 있습니다.");
-                }
-                summary = speechFeedback.path("summaryFeedback").asText();
-            }
             String expectedQuestionsJson = expectedQuestionsNode.isMissingNode() ? "[]" : expectedQuestionsNode.toString();
 
             int spellCount = 0;
@@ -231,7 +214,7 @@ public class GeminiService {
                     httpEx.getStatusCode(), httpEx.getResponseBodyAsString(), httpEx);
             throw new RuntimeException("AI 연동 실패 (HTTP " + httpEx.getStatusCode() + ")", httpEx);
         } catch (Exception e) {
-            log.error("{} 통합 분석 중 에러 발생", useGroq ? "Groq GPT-OSS" : "Gemini", e);
+            log.error("Gemini 통합 분석 중 에러 발생: ", e);
             throw new RuntimeException("AI 연동 실패", e);
         }
     }
@@ -279,35 +262,33 @@ public class GeminiService {
         }
         String prompt = promptBuilder.build(input,
                 instructions, PresentationPromptBuilder.Task.valueOf(type.name()));
-        JsonNode response = executeJsonRequest(GeminiRequestFactory.create(prompt, input.hasScript(),
-                PresentationPromptBuilder.Task.valueOf(type.name())), usesGroq());
+        JsonNode response = executeRawGeminiRequest(prompt, input.hasScript(),
+                PresentationPromptBuilder.Task.valueOf(type.name()));
         if (optimizedPromptEnabled && input.hasScript() && type == PromptTestType.QUESTION) {
             feedbackReviewPromptBuilder.validateExpectedQuestions(response.path("expectedQuestions"));
         }
         return response;
     }
 
-    private boolean usesGroq() {
-        return groqClient != null && groqClient.isEnabled();
+    // [테스트 전용] 제미나이 API 호출 및 순수 JSON(JsonNode) 반환 로직
+    private JsonNode executeRawGeminiRequest(String prompt, boolean hasScript, PresentationPromptBuilder.Task task) {
+        return executeJsonRequest(GeminiRequestFactory.create(prompt, hasScript, task));
     }
 
-    private String requestText(Map<String, Object> requestBody, boolean useGroq) throws JsonProcessingException {
-        if (useGroq) {
-            return groqClient.generate(requestBody, restTemplate);
-        }
+    private JsonNode executeJsonRequest(Map<String, Object> requestBody) {
+
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-        String url = geminiApiUrl + "?key=" + geminiApiKey;
-        String response = restTemplate.postForObject(url, entity, String.class);
-        return extractResponseText(objectMapper.readTree(response));
-    }
 
-    private JsonNode executeJsonRequest(Map<String, Object> requestBody, boolean useGroq) {
-        String provider = useGroq ? "Groq GPT-OSS" : "Gemini";
         try {
-            String content = requestText(requestBody, useGroq);
-            log.info("{} JSON 응답 수신 완료 (응답 길이: {}자)", provider, content.length());
+            String url = geminiApiUrl + "?key=" + geminiApiKey;
+            String responseStr = restTemplate.postForObject(url, entity, String.class);
+
+            JsonNode rootNode = objectMapper.readTree(responseStr);
+            String content = extractResponseText(rootNode);
+
+            log.info("Gemini JSON 응답 수신 완료 (응답 길이: {}자)", content.length());
 
             // 제미나이 응답에서 순수 JSON 객체 부분만 추출
             int jsonStartIndex = content.indexOf("{");
@@ -321,7 +302,7 @@ public class GeminiService {
             return objectMapper.readTree(content);
 
         } catch (Exception e) {
-            log.error("{} JSON 요청 처리 중 에러 발생", provider, e);
+            log.error("Gemini JSON 요청 처리 중 에러 발생: ", e);
             throw new RuntimeException("AI JSON 연동 실패", e);
         }
     }
