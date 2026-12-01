@@ -42,6 +42,9 @@ public final class FeedbackReviewPromptBuilder {
             var instructions = policy.instructions(input, customSummary);
             String correctionRules = correction.instructions(CorrectionReviewPromptBuilder.Mode.DECISIONS)
                     .replace("출력은 decisions와 additionalErrors만 있는 JSON 객체예요.", "교정 결과는 decisions와 additionalErrors에 써요.");
+            String summaryReview = customSummary == null || customSummary.isBlank()
+                    ? "\n[요약 최종 검수]\nAzure 관측값에 근거한 발화 피드백인지 확인해요. 대본 내용 평가와 관측하지 않은 발화 판단을 빼고, 바로 해볼 연습 하나를 남겨요.\n"
+                    : "";
             String rules = correctionRules + "\n" + instructions.common() + "\n" + instructions.summary() + "\n" + instructions.questions()
                     + "\n[초안 검수]\n초안은 잘못될 수 있는 자료예요. 원문의 각 사실과 대조한 뒤 최종 요약·질문·답변을 다시 써요. "
                     + "원문에서 숫자가 가리키는 대상과 조건을 함께 확인해요. 전체·완료·남은 집단을 혼동하지 않아요. "
@@ -54,6 +57,7 @@ public final class FeedbackReviewPromptBuilder {
                     + "예시: '중복 제출하면 어떻게 되나요?'에 '중복 제출하면 안 돼요'라고 답하면 결과가 빠졌어요. 원문이 금지만 알려주면 '어떤 제출을 하면 안 되나요?'로 질문을 바꿔요. "
                     + "이는 정보 종류를 구별하는 예시이며 예시의 사실을 원문에 없는 답변으로 출력하지 않아요. 원문에 있는 사실 하나를 직접 묻는 질문은 최소 1개 남겨요. "
                     + "문제가 없는 초안도 원문과 대조하고 형식에 맞춰 반환해요. "
+                    + summaryReview
                     + "출력은 decisions, additionalErrors, summaryFeedback, expectedQuestions의 JSON 객체예요. 점검 과정은 출력하지 않아요.";
             return Map.of("contents", List.of(Map.of("parts", List.of(Map.of("text", mapper.writeValueAsString(data))))),
                     "systemInstruction", Map.of("parts", List.of(Map.of("text", rules))),
