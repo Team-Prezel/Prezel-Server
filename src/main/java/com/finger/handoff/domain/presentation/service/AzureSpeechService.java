@@ -1,6 +1,7 @@
 package com.finger.handoff.domain.presentation.service;
 
 import com.finger.handoff.domain.presentation.prompt.SpeechSpeedPolicy;
+import com.finger.handoff.domain.presentation.prompt.SpeechTiming;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -79,6 +80,7 @@ public class AzureSpeechService {
         private Double accuracyScore;
         private Double scriptMatchRate;
         private List<PresentationDTO.SentenceAnalysisDetail> sentenceDetails;
+        private SpeechTiming speechTiming;
     }
 
     public AzureAnalysisDto analyzePronunciation(String audioFilePath, String referenceText) {
@@ -280,6 +282,7 @@ public class AzureSpeechService {
         double durationSecondsDouble = totalDurationDocs / 10000000.0;
         int durationSeconds = (int) Math.round(durationSecondsDouble);
         int spm = (int)((durationSecondsDouble > 0) ? (spokenCharCount / durationSecondsDouble) * 60 : 0);
+        SpeechTiming speechTiming = SpeechTiming.fromWords(allWordDetails);
 
         if (hasScript) {
             List<PresentationDTO.SentenceAnalysisDetail> sentenceDetails = splitWordsIntoNaturalSentences(allWordDetails, origList);
@@ -295,12 +298,14 @@ public class AzureSpeechService {
                     .accuracyScore(finalAccuracy)
                     .scriptMatchRate(finalCompleteness)
                     .sentenceDetails(sentenceDetails)
+                    .speechTiming(speechTiming)
                     .build();
         } else {
             return AzureAnalysisDto.builder()
                     .durationSeconds(durationSeconds)
                     .spm(spm)
                     .speedEval(evaluateSpeed(spm))
+                    .speechTiming(speechTiming)
                     .build();
         }
     }
