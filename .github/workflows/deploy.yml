@@ -105,8 +105,22 @@ jobs:
               -e LOGGING_LOGBACK_ROLLINGPOLICY_TOTAL_SIZE_CAP=100MB \
               -v /home/ubuntu/logs:/app/logs \
               audwns03/handoff
-            curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 4 \
-              --max-time 5 --output /dev/null http://127.0.0.1/actuator/health || exit 1
+            ready=false
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent --max-time 3 --output /dev/null http://127.0.0.1/actuator/health; then
+                ready=true
+                break
+              fi
+              if [ "$(sudo docker inspect -f '{{.State.Running}}' handoff)" != true ]; then
+                echo "Production backend container exited during startup"
+                exit 1
+              fi
+              sleep 4
+            done
+            if [ "$ready" != true ]; then
+              echo "Production backend did not become healthy before the startup deadline"
+              exit 1
+            fi
             echo "Production backend is healthy with Groq enabled"
             sudo docker image prune -f
 
